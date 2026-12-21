@@ -36,7 +36,7 @@ class CommonStyleMixin(object):
         return f"style : {self.style}\nsize : {self.size}\ncolor : {self.color}"
 
     def __eq__(self, other : Self) -> bool:
-        return self.style == other.style and self.size == self.size and self.color == other.color
+        return self.style == other.style and self.size == other.size and self.color == other.color
 
 # 文本的额外配置
 class TextStyleMixin(CommonStyleMixin):

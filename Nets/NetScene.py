@@ -1,15 +1,41 @@
-from typing import Optional, overload, Union, Tuple, List, Iterable, Dict
+from dataclasses import dataclass
+from typing import Optional, overload, Union, Tuple, List, Iterable, Dict, Sequence, Mapping
 from copy import copy as tempCopy
 
 import matplotlib.pyplot as plt
 
 from Nets.BaseMixin import TextStyleMixin, CommonStyleMixin, DefaultTextStyle, DefaultLineStyle, DefaultNodeStyle
 from Nets.BaseVar import NodeVar, LineVar, TextVar, Offset
+from Nets.Layout import (
+    LayoutResult, solveLayout, normalizeEdges,
+    placeNodeLabels, placeEdgeLabels,
+)
+
+
+
+def _fmtDistance(d: float) -> str:
+    """4.0 -> '4'，3.7 -> '3.7'（不给整数硬凑 .0）。"""
+    return str(int(d)) if float(d).is_integer() else f'{d:g}'
+
+
+@dataclass
+class GraphVar:
+    """``addGraph`` 的返回值：所有图元 + 它们在解里的坐标。"""
+    positions: Dict[str, Offset]          # 节点名 → 求解出的坐标
+    nodes: Dict[str, NodeVar]
+    edges: Dict[Tuple[str, str], LineVar]
+    edgeLabels: Dict[Tuple[str, str], TextVar]
+    nodeLabels: Dict[str, TextVar]
+    layout: LayoutResult                  # 含误差/交叉/角度指标
+
 
 # 传入半轴长度figsize控制画布
 class NetScene:
-    def __init__(self, show_origin=True, *, figsize : float, titledict : Optional[dict] = None, cfg=True):
-        self.figure, self.ax = plt.subplots(figsize=(figsize, figsize))
+    def __init__(self, show_origin=True, *, figsize : Union[float, Tuple[float, float]],
+                 titledict : Optional[dict] = None, cfg=True):
+        # figsize 可以是单个数（正方形）或 (宽, 高) 元组
+        _size = (figsize, figsize) if isinstance(figsize, (int, float)) else tuple(figsize)
+        self.figure, self.ax = plt.subplots(figsize=_size)
         if cfg:
             self.ax.set_aspect('equal', adjustable='box')  # 保持纵横比
             self.ax.set_facecolor('white')
@@ -367,5 +393,93 @@ class NetScene:
                 closureText, self.ax, textstyle.rotation if not parallel else line.theta, bias, textstyle, linestyle.size
             ))
         return ns, ls, ts
+
+    # 20. 按边长约束自动布局并绘制整张图
+    def addGraph(
+            self,
+            edges,
+            *,
+            nodes: Optional[Iterable[str]] = None,
+            initial: Optional[Mapping[str, Sequence[float]]] = None,
+            layout: Optional[LayoutResult] = None,
+            arrow: bool = False,
+            nodestyle: Optional[CommonStyleMixin] = None,
+            linestyle: Optional[CommonStyleMixin] = None,
+            textstyle: Optional[TextStyleMixin] = None,
+            signstyle: Optional[TextStyleMixin] = None,
+            nodeSigns: bool = True,
+            labelOffset: Optional[float] = None,
+            signOffset: Optional[float] = None,
+            labels: Optional[Mapping] = None,
+            restarts: int = 8,
+            seed: int = 0,
+    ) -> GraphVar:
+        """给一组边和它们的长度，自动布局并画出整张图。
+
+        ``edges`` 可以是 ``{("A","B"): 4}``、``{"AB": 4}`` 或 ``[("A","B",4), ...]``。
+        ``initial`` 可选（草图坐标），用来指定落在「解族」的哪一支上。
+
+        ``addGraph`` 与旧 API 的关系：旧的 ``addBindsToAll`` 是「走一步给一个
+        角度」，画出来边长靠猜；这里边长就是约束本身，位置由
+        :func:`Nets.Layout.solveLayout` 解出来（误差 ≤ 1e-9）。
+
+        返回 :class:`GraphVar`：``nodes`` / ``edges`` / ``edgeLabels`` /
+        ``nodeLabels`` 都是按名字索引的图元，想改样式直接
+        ``g.nodes["A"].setStyle(...)``。
+        """
+        edgeMap = normalizeEdges(edges)
+        res = layout if layout is not None else solveLayout(
+            edgeMap, nodes, initial=initial, restarts=restarts, seed=seed,
+        )
+
+        posList = res.positions
+        pos = {k: Offset(float(x), float(y)) for k, (x, y) in posList.items()}
+        nodeList = list(pos)
+
+        nodestyle = tempCopy(nodestyle) if nodestyle is not None else tempCopy(DefaultNodeStyle)
+        linestyle = tempCopy(linestyle) if linestyle is not None else tempCopy(DefaultLineStyle)
+        textstyle = tempCopy(textstyle) if textstyle is not None else tempCopy(DefaultTextStyle)
+        signstyle = tempCopy(signstyle) if signstyle is not None else tempCopy(DefaultTextStyle)
+
+        # 节点
+        nodevars = {k: NodeVar(pos[k], self.ax, nodestyle) for k in nodeList}
+
+        # 边
+        linevars: Dict[Tuple[str, str], LineVar] = {}
+        for (u, v) in edgeMap:
+            linevars[(u, v)] = LineVar(pos[u], pos[v], self.ax, arrow, linestyle)
+
+        # 节点名（自动避让）
+        nodeTexts: Dict[str, TextVar] = {}
+        signPts: Dict[str, Tuple[float, float]] = {}
+        if nodeSigns:
+            signPts = placeNodeLabels(posList, edgeMap, offset=signOffset)
+            for k, q in signPts.items():
+                nodeTexts[k] = TextVar(Offset(*q), k, self.ax, tempCopy(signstyle))
+
+        # 边标注（自动避让，避开刚放好的节点名）
+        edgeTexts: Dict[Tuple[str, str], TextVar] = {}
+        labelPts = placeEdgeLabels(
+            posList, edgeMap, offset=labelOffset, avoid=list(signPts.values()),
+        )
+        for e, q in labelPts.items():
+            d = edgeMap[e]
+            txt = _fmtDistance(d)
+            if labels is not None:
+                for lk in (e, f'{e[0]}{e[1]}', f'{e[0]}-{e[1]}'):
+                    if isinstance(labels, Mapping) and lk in labels:
+                        txt = str(labels[lk])
+                        break
+            edgeTexts[e] = TextVar(Offset(*q), txt, self.ax, tempCopy(textstyle))
+
+        return GraphVar(
+            positions=pos,
+            nodes=nodevars,
+            edges=linevars,
+            edgeLabels=edgeTexts,
+            nodeLabels=nodeTexts,
+            layout=res,
+        )
+
 
 __all__ = ['NetScene']

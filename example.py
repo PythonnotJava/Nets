@@ -1,108 +1,62 @@
+"""Nets 示例：按边长约束自动布局的网络图。
+
+旧版 example.py 是一步一步手给角度（60°、280°、225°…）把节点摆出来的，
+角度是猜的（作者自己也说「长度可能是假的」）—— 画出来的很多标注长度
+跟线段实际长度对不上。
+
+新版只给**边长约束**（每条边标多少就是多少），坐标交给
+`Nets.Layout.solveLayout`：
+
+    1. Kamada–Kawai 压力布局（stress majorization）给初始形状
+    2. Levenberg–Marquardt 把每条边 |p_u−p_v| 压到标注长度（≤ 1e-9）
+    3. 节点名 / 边标注自动避让（不压线、不撞边）
+
+跑法：python example.py
+"""
 from Nets.NetScene import NetScene
-from Nets.BaseVar import Offset, NodeVar
-from Nets.BaseMixin import TextStyleMixin
+from Nets.BaseMixin import CommonStyleMixin, TextStyleMixin
 
-netS = NetScene(show_origin=True, titledict=dict(label='Nets Example'), figsize=6, cfg=False)
-netS.ax.axis('off')
-(A, B, C, D), _, _ = netS.addBindsToAll(
-    Offset(0, 0),
-    distances_thetas={
-        4 : 60,
-        3.7 : 280,
-        3.4 : 225
-    },
-    closure=True,
-    closureText='3.5',
-    bias=0,
-    visible=1
+# ── 图的定义：只有边长，没有任何角度 ─────────────────────────────
+EDGES = {
+    ("A", "B"): 4, ("B", "C"): 3.7, ("C", "D"): 3.4, ("D", "A"): 3.5,
+    ("A", "F"): 6.2, ("F", "K"): 7.2, ("K", "G"): 7, ("G", "A"): 3.5,
+    ("F", "E"): 3.3, ("E", "B"): 4.5, ("B", "I"): 3, ("I", "L"): 11,
+    ("L", "F"): 3, ("L", "K"): 7.5, ("K", "M"): 3.1, ("M", "G"): 7.3,
+    ("M", "N"): 4.3, ("N", "P"): 8.4, ("P", "H"): 3.4, ("H", "M"): 8.8,
+    ("A", "H"): 6, ("H", "O"): 5.8, ("O", "J"): 4.5, ("J", "C"): 5.9,
+    ("O", "P"): 6.9,
+}
+
+# ── 草图（可选）─���────────────────────────────────────────────────
+# 边长约束的解不唯一（16 点 25 边 ⇒ 还剩 4 个自由度，是一族形状）。
+# 给一个粗略草图，求解器就落在这族形状上，复现 target.png 的构图；
+# 不传 initial 也能算（会收敛到另一族同样精确的布局）。
+# 这些坐标是从 target.png 的像素位置按 ~64 px/单位 归一化来的，不需要很准。
+SKETCH = {
+    'A': (1.86, 1.62), 'B': (4.55, 4.57), 'C': (5.23, 0.73), 'D': (2.77, -1.66),
+    'E': (0.09, 3.29), 'F': (-3.30, 4.93), 'G': (-1.55, 0.08), 'H': (-0.06, -4.31),
+    'I': (6.27, 6.53), 'J': (10.02, -3.02), 'K': (-8.70, 1.13), 'L': (-5.76, 6.91),
+    'M': (-8.74, -2.25), 'N': (-7.50, -5.84), 'O': (5.49, -5.30), 'P': (-0.66, -7.41),
+}
+
+netS = NetScene(figsize=(10.16, 6.53), cfg=True, show_origin=False)
+
+g = netS.addGraph(
+    EDGES,
+    initial=SKETCH,
+    nodestyle=CommonStyleMixin(style='o', size=11, color='#b97a57'),
+    linestyle=CommonStyleMixin(style='-', size=2.2, color='#3f48cc'),
+    textstyle=TextStyleMixin(family='DejaVu Sans', rotation=0,
+                             style='normal', size=12, color='#ed1c24'),
+    signstyle=TextStyleMixin(family='DejaVu Sans', rotation=0,
+                             style='normal', size=16, color='#111111'),
 )
 
-(A, F, K, G), _, _ = netS.addBindsToAll(
-    A,
-    distances_thetas={
-        6.2 : 145,
-        7.2 : 220,
-        7 : 335
-    },
-    closure=True,
-    closureText='3.5',
-    bias=-.5,
-    visible=1
-)
+# A 是中心，用黑色突出（其它节点是棕色）
+g.nodes['A'].setStyle(color='#000000', size=12)
 
-(F, E, B, I, L), _, _ = netS.addMixedBindsToALl(
-    F,
-    mixins=[
-        [None, 3.3, 340],
-        [B, '4.5', None],
-        [None, 3, 50],
-        [None, 11, 175]
-    ],
-    closure=True,
-    closureText='3',
-    visible=1
-)
+netS.ax.margins(0.04)
+print(g.layout.summary())
 
-L, K, _, _ = netS.addTextByConnectNodes(
-    L,
-    K,
-    '7.5',
-    bias=-1,
-)
-
-(K, M, G), _, _ = netS.addMixedBindsToALl(
-    K,
-    mixins=[
-        [None, 3.1, 265],
-        [G, 7.3, None]
-    ],
-    visible=1
-)
-
-(M, N, P, H), _, _ = netS.addMixedBindsToALl(
-    M,
-    mixins=[
-        [None, 4.3, 290],
-        [None, 8.4, 325],
-        [None, 3.4, 70]
-    ],
-    closureText='8.8',
-    closure=True,
-    visible=1
-)
-
-(A, H, O, J, C), _, _ = netS.addMixedBindsToALl(
-    A,
-    mixins=[
-        [H, '6', None],
-        [None, 5.8, 310],
-        [None, 4.5, 40],
-        [C, '5.9', None],
-    ],
-    visible=1
-)
-
-O, P, _, _ = netS.addTextByConnectNodes(
-    O,
-    P,
-    '6.9',
-    bias=-1,
-)
-
-ns : [NodeVar] = [A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P]
-
-for node in ns[1:]:
-    node.setStyle(size=10, color='blue')
-
-
-netS.addNodeSigns(
-    [chr(x) for x in range(65, 65 + len(ns))],
-    ns,
-    bias=0,
-    style=TextStyleMixin(style='normal', size=14, color='tan')
-)
-
-netS.save('example')
+netS.save('example', dpi=150)
 netS.show()
-
-

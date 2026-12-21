@@ -90,7 +90,7 @@ class LineVar(object):
             ax.annotate('', xy=(to.x, to.y), xytext=(start.x, start.y),
                         arrowprops=dict(arrowstyle='->', color=style.color, lw=style.size, ls=style.style))
         else:
-            plt.plot((start.x, to.x), (start.y, to.y), color=style.color, lw=style.size, ls=style.style)
+            ax.plot((start.x, to.x), (start.y, to.y), color=style.color, lw=style.size, ls=style.style)
 
         self.style = style
         self.start = start
@@ -116,6 +116,25 @@ class LineVar(object):
     def middle(self) -> Offset: return Offset(self.start.x / 2 + self.to.x / 2, self.start.y / 2 + self.to.y / 2)
     # 中点
     def middleNode(self, ax : Axes, style : CommonStyleMixin = tempCopy(DefaultNodeStyle)) -> NodeVar: return NodeVar(self.middle, ax, style)
+
+def _perpOffset(start: 'Offset', to: 'Offset', gap: float):
+    """线段的法线方向单位向量（取 ny >= 0 的一侧，即「上方」）。"""
+    dx = to.x - start.x
+    dy = to.y - start.y
+    L = (dx * dx + dy * dy) ** 0.5 or 1.0
+    nx, ny = -dy / L, dx / L
+    if ny < 0:
+        nx, ny = -nx, -ny
+    return nx * gap, ny * gap
+
+
+def _upright(theta: float) -> float:
+    """把文字角度翻到「不倒着读」的区间。"""
+    t = theta % 360
+    if 90 < t < 270:
+        t -= 180
+    return t
+
 # 文本类
 """
 设计规定：
@@ -143,12 +162,13 @@ class TextVar(object):
     @classmethod
     def parallel(cls, line: LineVar, text: str, ax: Axes, bias: Optional[float] = None,
                  style: TextStyleMixin = tempCopy(DefaultTextStyle)) -> Self:
+        style = tempCopy(style)
         gap: float = bias if bias else (line.style.size + style.size) * 0.05
         theta = line.theta
-        X = (line.start.x + line.to.x) / 2
-        Y = (line.start.y + line.to.y) / 2 + gap
-        pos = Offset(X, Y)
-        style.rotation = theta
+        nx, ny = _perpOffset(line.start, line.to, gap)
+        pos = Offset((line.start.x + line.to.x) / 2 + nx,
+                     (line.start.y + line.to.y) / 2 + ny)
+        style.rotation = _upright(theta)
         return cls(pos, text, ax, style)
 
     # 显示两点之间的距离(distance) | 显示直线长度(length)。这两个方法都是主动平行于所在直线的，可以设置不平行
@@ -162,13 +182,14 @@ class TextVar(object):
                  visible: int = 0,
                  parallel=False
      ) -> Self:
+        style = tempCopy(style)
         gap: float = bias if bias else (node1.style.size + style.size) * 0.05
         theta = degrees(atan2(node2.Y() - node1.Y(), node2.X() - node1.X()))
-        X = (node1.X() + node2.X()) / 2
-        Y = (node2.Y() + node1.Y()) / 2 + gap
-        pos = Offset(X, Y)
+        nx, ny = _perpOffset(node1.pos, node2.pos, gap)
+        pos = Offset((node1.X() + node2.X()) / 2 + nx,
+                     (node2.Y() + node1.Y()) / 2 + ny)
         if parallel:
-            style.rotation = theta
+            style.rotation = _upright(theta)
         text = f'{node1.measure(node2):.{visible}f}'
         return cls(pos, text, ax, style)
 
@@ -181,15 +202,16 @@ class TextVar(object):
                visible: int = 0,
                parallel=False
     ) -> Self:
+        style = tempCopy(style)
         gap: float = bias if bias else (line.style.size + style.size) * 0.05
         theta = line.theta
         node1 = line.start
         node2 = line.to
-        X = (node1.x + node2.x) / 2
-        Y = (node2.y + node1.y) / 2 + gap
-        pos = Offset(X, Y)
+        nx, ny = _perpOffset(node1, node2, gap)
+        pos = Offset((node1.x + node2.x) / 2 + nx,
+                     (node2.y + node1.y) / 2 + ny)
         if parallel:
-            style.rotation = theta
+            style.rotation = _upright(theta)
         text = f'{line.length:.{visible}f}'
         return cls(pos, text, ax, style)
 

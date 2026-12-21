@@ -10,7 +10,7 @@ from setuptools import setup, find_packages
 
 setup(
     name="Nets",
-    version="0.1.0",
+    version="0.1.1",
     author="PythonnotJava",
     author_email="2565497078@qq.com",
     description="Nets is a visualization library for drawing network graphs, based on matplotlib.",
